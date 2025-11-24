@@ -18,6 +18,28 @@ import yaml
 CURRENT_VERSION = "1.0.0"
 VERSION_CHECK_URL = "https://mordavid.com/md_versions.yaml"
 
+# Timeout constants (milliseconds for Playwright, seconds for requests)
+PAGE_LOAD_TIMEOUT_MS = 30000  # 30 seconds for page load
+NETWORK_IDLE_TIMEOUT_MS = 5000  # 5 seconds for network idle state
+LLM_REQUEST_TIMEOUT_SEC = 60  # 60 seconds for LLM API requests
+VERSION_CHECK_TIMEOUT_SEC = 3  # 3 seconds for version check
+EXTERNAL_IP_TIMEOUT_SEC = 2  # 2 seconds for external IP check
+WEBHOOK_TIMEOUT_SEC = 10  # 10 seconds for webhook notifications
+
+# Detection and validation constants
+DEFAULT_DOM_THRESHOLD = 100  # Character difference threshold for DOM comparison
+NETWORK_RETRY_DELAY_SEC = 2  # Delay between network retry attempts
+DEFAULT_RETRY_ATTEMPTS = 3  # Number of retry attempts for network errors
+DEFAULT_SELECTOR_RETRY = 10  # Number of retry attempts for selector validation
+
+# LLM processing constants
+MAX_HTML_CONTENT_LENGTH = 20000  # Maximum HTML content length to send to LLM
+MAX_FORM_CONTENT_LENGTH = 15000  # Maximum extracted form content length
+
+# Browser automation constants
+BROWSER_SLOW_MO_MS = 1000  # Slow motion delay when browser is visible (stage1)
+BROWSER_SLOW_MO_ATTACK_MS = 100  # Slow motion delay during attacks (stage2)
+
 def check_for_updates(silent=False, force=False):
     """
     Check for updates from mordavid.com
@@ -30,7 +52,7 @@ def check_for_updates(silent=False, force=False):
         dict: Update information or None if check failed
     """
     try:
-        response = requests.get(VERSION_CHECK_URL, timeout=3)
+        response = requests.get(VERSION_CHECK_URL, timeout=VERSION_CHECK_TIMEOUT_SEC)
         response.raise_for_status()
         
         # Parse YAML
@@ -66,7 +88,7 @@ def check_for_updates(silent=False, force=False):
                 'latest_version': latest_version
             }
             
-    except:
+    except Exception:
         # Silent fail - no error messages for network issues
         return None
 
@@ -116,7 +138,7 @@ def print_banner(no_color=False, check_updates=True):
         check_for_updates(silent=False)
 
 class BruteForceAI:
-    def __init__(self, urls_file, usernames_file, passwords_file, selector_retry=3, show_browser=False, browser_wait=0, proxy=None, database='bruteforce.db', llm_provider=None, llm_model=None, llm_api_key=None, ollama_url=None, force_reanalyze=False, debug=False, retry_attempts=3, dom_threshold=100, verbose=False, delay=0, jitter=0, success_exit=False, user_agents_file=None, force_retry=False, discord_webhook=None, slack_webhook=None, teams_webhook=None, telegram_webhook=None, telegram_chat_id=None):
+    def __init__(self, urls_file, usernames_file, passwords_file, selector_retry=3, show_browser=False, browser_wait=0, proxy=None, database='bruteforce.db', llm_provider=None, llm_model=None, llm_api_key=None, ollama_url=None, force_reanalyze=False, debug=False, retry_attempts=3, dom_threshold=100, verbose=False, delay=0, jitter=0, success_exit=False, user_agents_file=None, force_retry=False, discord_webhook=None, slack_webhook=None, teams_webhook=None, telegram_webhook=None, telegram_chat_id=None, ignore_ssl_errors=True):
         """
         Initialize BruteForceAI instance
         
@@ -148,6 +170,7 @@ class BruteForceAI:
             teams_webhook: Microsoft Teams webhook URL for success notifications (default: None)
             telegram_webhook: Telegram bot token for success notifications (default: None)
             telegram_chat_id: Telegram chat ID for notifications (default: None)
+            ignore_ssl_errors: Ignore SSL certificate errors (default: True) - WARNING: Disabling SSL validation is insecure
         """
         # Load data from files or use direct lists
         self.urls = self._load_data(urls_file)
@@ -171,6 +194,7 @@ class BruteForceAI:
         self.jitter = jitter
         self.success_exit = success_exit
         self.force_retry = force_retry
+        self.ignore_ssl_errors = ignore_ssl_errors
         
         # Webhook configurations
         self.discord_webhook = discord_webhook
@@ -372,7 +396,7 @@ class BruteForceAI:
             if system_prompt:
                 data["system"] = system_prompt
             
-            response = requests.post(url, json=data, timeout=60)
+            response = requests.post(url, json=data, timeout=LLM_REQUEST_TIMEOUT_SEC)
             response.raise_for_status()
             
             result = response.json()
@@ -410,7 +434,7 @@ class BruteForceAI:
                 "max_tokens": 1024
             }
             
-            response = requests.post(url, headers=headers, json=data, timeout=60)
+            response = requests.post(url, headers=headers, json=data, timeout=LLM_REQUEST_TIMEOUT_SEC)
             response.raise_for_status()
             
             result = response.json()
@@ -481,7 +505,7 @@ class BruteForceAI:
                 
                 # Configure context with proxy and User-Agent
                 context_args = {
-                    'ignore_https_errors': True  # Ignore SSL certificate errors
+                    'ignore_https_errors': self.ignore_ssl_errors  # Configurable SSL certificate validation
                 }
                 if self.proxy:
                     context_args['proxy'] = {"server": self.proxy}
@@ -883,10 +907,9 @@ Return ONLY valid JSON format:
         """
         validated_selectors = {}
         validation_details = {}
-        
-        # Test data for validation
-        test_username = "fake_test_user_12345"
-        test_password = "fake_test_password_12345"
+
+        # Test data for validation - generate random credentials
+        test_username, test_password = self._generate_test_credentials()
         
         # Validate username selector
         username_selector = selectors.get('login_username_selector')
@@ -946,27 +969,28 @@ Return ONLY valid JSON format:
                 if element.count() > 0:
                     tag_name = element.evaluate('el => el.tagName.toLowerCase()')
                     input_type = element.get_attribute('type')
-                    
-                    # Check if it's a valid submit element
-                    #is_valid_submit = (
-                    #    (tag_name == 'button') or 
-                    #    (tag_name == 'input' and input_type in ['submit', 'button'])
-                    #)
-                    
-                #if is_valid_submit:
-                    # Test if the button is clickable
-                    try:
-                        if element.is_enabled() and element.is_visible():
-                            # Test hover to see if it's interactive
-                            element.hover()
-                            validation_details['submit'] = f"✅ {tag_name} element - clickable and interactive"
-                            validated_selectors['login_submit_button_selector'] = submit_selector
-                        else:
-                            validation_details['submit'] = f"❌ {tag_name} element not enabled or visible"
-                    except Exception as e:
-                        validation_details['submit'] = f"❌ Button not interactive: {str(e)[:50]}"
-                #else:
-                    #validation_details['submit'] = f"❌ Not a submit element: {tag_name}"
+
+                    # Check if it's a valid submit element (button, input[submit], input[button], or clickable element)
+                    is_valid_submit = (
+                        (tag_name == 'button') or
+                        (tag_name == 'input' and input_type in ['submit', 'button']) or
+                        (tag_name in ['a', 'div', 'span'] and element.is_visible())  # Allow clickable elements
+                    )
+
+                    if is_valid_submit:
+                        # Test if the button is clickable
+                        try:
+                            if element.is_enabled() and element.is_visible():
+                                # Test hover to see if it's interactive
+                                element.hover()
+                                validation_details['submit'] = f"✅ {tag_name} element - clickable and interactive"
+                                validated_selectors['login_submit_button_selector'] = submit_selector
+                            else:
+                                validation_details['submit'] = f"❌ {tag_name} element not enabled or visible"
+                        except Exception as e:
+                            validation_details['submit'] = f"❌ Button not interactive: {str(e)[:50]}"
+                    else:
+                        validation_details['submit'] = f"❌ Not a submit element: {tag_name} (type: {input_type})"
                 else:
                     validation_details['submit'] = f"❌ Element not found with selector: {submit_selector}"
             except Exception as e:
@@ -978,7 +1002,7 @@ Return ONLY valid JSON format:
                 page.locator(username_selector).first.clear()
             if password_selector and password_selector in validated_selectors.values():
                 page.locator(password_selector).first.clear()
-        except:
+        except Exception:
             pass  # Ignore cleanup errors
         
         # Print validation results
@@ -1084,11 +1108,10 @@ Return ONLY valid JSON format:
         """
         try:
             print("   🔑 Filling login form with test credentials...")
-            
-            # Test credentials that should fail
-            test_username = "fake_test_user_12345@example.com"
-            test_password = "fake_test_password_12345"
-            
+
+            # Test credentials that should fail - generate random credentials
+            test_username, test_password = self._generate_test_credentials()
+
             print(f"   👤 Using test username: {test_username}")
             
             # Fill username field
@@ -1132,7 +1155,7 @@ Return ONLY valid JSON format:
                 page.wait_for_load_state('networkidle', timeout=5000)
                 if self.debug:
                     print("   🔍 DEBUG - Page reached networkidle state")
-            except:
+            except Exception:
                 # If no navigation, just wait a bit for DOM changes
                 time.sleep(2)
                 if self.debug:
@@ -1158,7 +1181,7 @@ Return ONLY valid JSON format:
                     page.locator(password_selector).first.clear()
                 if self.debug:
                     print("   🔍 DEBUG - Cleared form fields")
-            except:
+            except Exception:
                 if self.debug:
                     print("   🔍 DEBUG - Failed to clear form fields")
                 pass  # Ignore if fields can't be cleared
@@ -1925,7 +1948,7 @@ Return ONLY valid JSON format:
                     
                     # Configure context with proxy and User-Agent
                     context_args = {
-                        'ignore_https_errors': True  # Ignore SSL certificate errors
+                        'ignore_https_errors': self.ignore_ssl_errors  # Configurable SSL certificate validation
                     }
                     if self.proxy:
                         context_args['proxy'] = {"server": self.proxy}
@@ -1962,7 +1985,7 @@ Return ONLY valid JSON format:
                     # Wait for response
                     try:
                         page.wait_for_load_state('networkidle', timeout=5000)
-                    except:
+                    except Exception:
                         time.sleep(2)  # Fallback wait
                     
                     # Add browser wait if configured
@@ -1975,7 +1998,7 @@ Return ONLY valid JSON format:
                             page.locator(username_selector).first.clear()
                         if password_selector:
                             page.locator(password_selector).first.clear()
-                    except:
+                    except Exception:
                         pass  # Ignore if fields can't be cleared
                     
                     # Get current DOM length
@@ -2139,9 +2162,9 @@ Return ONLY valid JSON format:
         Get external IP address (can be slow - up to 5 seconds)
         """
         try:
-            response = requests.get('https://api.ipify.org', timeout=2)  # Reduced timeout
+            response = requests.get('https://api.ipify.org', timeout=EXTERNAL_IP_TIMEOUT_SEC)
             return response.text.strip()
-        except:
+        except Exception:
             return None
 
     def _get_random_user_agent(self):
@@ -2156,8 +2179,21 @@ Return ONLY valid JSON format:
             if self.debug:
                 print(f"🎭 Selected User-Agent: {user_agent[:50]}...")
             return user_agent
-        return None 
-    
+        return None
+
+    def _generate_test_credentials(self):
+        """
+        Generate random test credentials for validation/testing
+
+        Returns:
+            tuple: (test_username, test_password) with random values
+        """
+        import uuid
+        random_id = uuid.uuid4().hex[:12]  # 12 random hex characters
+        test_username = f"test_{random_id}@example.com"
+        test_password = f"TestPass_{random_id}_{random.randint(1000, 9999)}"
+        return test_username, test_password
+
     def _attempt_exists(self, url, username, password):
         """
         Check if an attempt already exists in the database
@@ -2390,9 +2426,9 @@ def _check_ollama_availability(ollama_url="http://localhost:11434"):
         bool: True if Ollama is available, False otherwise
     """
     try:
-        response = requests.get(f"{ollama_url}/api/tags", timeout=3)
+        response = requests.get(f"{ollama_url}/api/tags", timeout=VERSION_CHECK_TIMEOUT_SEC)
         return response.status_code == 200
-    except:
+    except Exception:
         return False
 
 def _check_ollama_model(model_name, ollama_url="http://localhost:11434"):
@@ -2407,7 +2443,7 @@ def _check_ollama_model(model_name, ollama_url="http://localhost:11434"):
         bool: True if model is available, False otherwise
     """
     try:
-        response = requests.get(f"{ollama_url}/api/tags", timeout=3)
+        response = requests.get(f"{ollama_url}/api/tags", timeout=VERSION_CHECK_TIMEOUT_SEC)
         if response.status_code == 200:
             data = response.json()
             models = data.get('models', [])
@@ -2416,7 +2452,7 @@ def _check_ollama_model(model_name, ollama_url="http://localhost:11434"):
             model_base = model_name.split(':')[0]
             return model_name in [m.get('name', '') for m in models] or model_base in installed_models
         return False
-    except:
+    except Exception:
         return False
 
 def _validate_llm_setup(llm_provider, llm_model, llm_api_key=None, ollama_url=None):
